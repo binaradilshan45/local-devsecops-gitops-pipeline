@@ -99,10 +99,11 @@ argocd-install: ## Install ArgoCD into the kind cluster
 	@$(KUBECTL) create namespace argocd --dry-run=client -o yaml | $(KUBECTL) apply -f -
 	@$(KUBECTL) apply --server-side --force-conflicts -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGOCD_VERSION)/manifests/install.yaml
 	@echo "==> Waiting for ArgoCD core workloads to become Ready..."
-	@$(KUBECTL) -n argocd rollout status deployment/argocd-server --timeout=300s
-	@$(KUBECTL) -n argocd rollout status deployment/argocd-repo-server --timeout=300s
-	@$(KUBECTL) -n argocd rollout status deployment/argocd-applicationset-controller --timeout=300s
-	@$(KUBECTL) -n argocd rollout status statefulset/argocd-application-controller --timeout=300s
+	@$(KUBECTL) -n argocd rollout status deployment/argocd-redis --timeout=600s
+	@$(KUBECTL) -n argocd rollout status deployment/argocd-server --timeout=600s
+	@$(KUBECTL) -n argocd rollout status deployment/argocd-repo-server --timeout=600s
+	@$(KUBECTL) -n argocd rollout status deployment/argocd-applicationset-controller --timeout=600s
+	@$(KUBECTL) -n argocd rollout status statefulset/argocd-application-controller --timeout=600s
 
 argocd-bootstrap: ## Apply scoped ArgoCD AppProject and Application manifests
 	@echo "==> Applying ArgoCD AppProject and Application..."
