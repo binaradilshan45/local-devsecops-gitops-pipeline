@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM python:3.13-slim AS builder
+FROM python:3.13-alpine AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -14,7 +14,7 @@ RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt \
     && /opt/venv/bin/pip uninstall -y pip
 
-FROM python:3.13-slim AS runtime
+FROM python:3.13-alpine AS runtime
 
 ARG APP_VERSION=0.1.0
 
@@ -23,12 +23,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     APP_VERSION=${APP_VERSION} \
     PATH="/opt/venv/bin:$PATH"
 
-RUN apt-get update \
-    && apt-get upgrade -y --no-install-recommends \
-    && rm -rf /var/lib/apt/lists/* \
+RUN apk upgrade --no-cache \
     && python -m pip uninstall -y pip \
-    && groupadd --gid 10001 --system appgroup \
-    && useradd --uid 10001 --gid appgroup --system --no-create-home --shell /usr/sbin/nologin appuser
+    && rm -rf /usr/local/lib/python3.13/ensurepip \
+    && addgroup -g 10001 -S appgroup \
+    && adduser -u 10001 -S -G appgroup -H -s /sbin/nologin appuser
 
 WORKDIR /app
 
