@@ -9,4 +9,4 @@ resources:
 images:
   - name: local/devsecops-fastapi
     newName: local/devsecops-fastapi
-    newTag: "0.1.0"
+    newTag: "f0d7a06"
