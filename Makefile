@@ -14,6 +14,7 @@ endif
 .SHELLFLAGS := -euo pipefail -c
 
 CLUSTER_NAME      ?= devsecops-gitops
+KUBECTL           := kubectl --context kind-$(CLUSTER_NAME)
 APP_NAME          ?= devsecops-fastapi
 APP_NAMESPACE     ?= devsecops-app
 IMAGE_NAME        ?= local/$(APP_NAME)
@@ -22,6 +23,7 @@ IMAGE_TAG         ?= $(GIT_SHA)
 FULL_IMAGE        := $(IMAGE_NAME):$(IMAGE_TAG)
 
 GIT_SERVER_IMAGE  ?= local/git-http-server:1.0.0
+GIT_REMOTE        ?= local-gitops
 GIT_REMOTE_URL    ?= http://127.0.0.1:30080/devsecops-pipeline.git
 ARGOCD_VERSION    ?= stable
 TRIVY_SEVERITY    ?= HIGH,CRITICAL
@@ -73,7 +75,7 @@ kind-up: ## Create local kind cluster with port mappings
 	else \
 		kind create cluster --config infra/kind-config.yaml; \
 	fi
-	@kubectl cluster-info --context kind-$(CLUSTER_NAME)
+	@$(KUBECTL) cluster-info
 
 kind-down: ## Destroy local kind cluster
 	@echo "==> Deleting kind cluster '$(CLUSTER_NAME)'..."
@@ -83,29 +85,29 @@ git-server-up: ## Build and deploy in-cluster local Git Smart HTTP server
 	@echo "==> Deploying local Git HTTP server inside kind..."
 	@docker build -t $(GIT_SERVER_IMAGE) infra/git-server
 	@kind load docker-image $(GIT_SERVER_IMAGE) --name $(CLUSTER_NAME)
-	@kubectl apply -f infra/git-server.yaml
-	@kubectl -n git-server rollout status deployment/git-server --timeout=120s
-	@if git remote get-url origin >/dev/null 2>&1; then \
-		git remote set-url origin $(GIT_REMOTE_URL); \
+	@$(KUBECTL) apply -f infra/git-server.yaml
+	@$(KUBECTL) -n git-server rollout status deployment/git-server --timeout=120s
+	@if git remote get-url $(GIT_REMOTE) >/dev/null 2>&1; then \
+		git remote set-url $(GIT_REMOTE) $(GIT_REMOTE_URL); \
 	else \
-		git remote add origin $(GIT_REMOTE_URL); \
+		git remote add $(GIT_REMOTE) $(GIT_REMOTE_URL); \
 	fi
-	@echo "==> Git remote 'origin' configured -> $(GIT_REMOTE_URL)"
+	@echo "==> Git remote '$(GIT_REMOTE)' configured -> $(GIT_REMOTE_URL)"
 
 argocd-install: ## Install ArgoCD into the kind cluster
 	@echo "==> Installing ArgoCD ($(ARGOCD_VERSION))..."
-	@kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
-	@kubectl apply --server-side --force-conflicts -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGOCD_VERSION)/manifests/install.yaml
+	@$(KUBECTL) create namespace argocd --dry-run=client -o yaml | $(KUBECTL) apply -f -
+	@$(KUBECTL) apply --server-side --force-conflicts -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGOCD_VERSION)/manifests/install.yaml
 	@echo "==> Waiting for ArgoCD core workloads to become Ready..."
-	@kubectl -n argocd rollout status deployment/argocd-server --timeout=300s
-	@kubectl -n argocd rollout status deployment/argocd-repo-server --timeout=300s
-	@kubectl -n argocd rollout status deployment/argocd-applicationset-controller --timeout=300s
-	@kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=300s
+	@$(KUBECTL) -n argocd rollout status deployment/argocd-server --timeout=300s
+	@$(KUBECTL) -n argocd rollout status deployment/argocd-repo-server --timeout=300s
+	@$(KUBECTL) -n argocd rollout status deployment/argocd-applicationset-controller --timeout=300s
+	@$(KUBECTL) -n argocd rollout status statefulset/argocd-application-controller --timeout=300s
 
 argocd-bootstrap: ## Apply scoped ArgoCD AppProject and Application manifests
 	@echo "==> Applying ArgoCD AppProject and Application..."
-	@kubectl apply -f argocd/project.yaml
-	@kubectl apply -f argocd/application.yaml
+	@$(KUBECTL) apply -f argocd/project.yaml
+	@$(KUBECTL) apply -f argocd/application.yaml
 
 bootstrap: kind-up git-server-up argocd-install argocd-bootstrap ## Full cluster, local Git server, and ArgoCD bootstrap
 	@echo "==> Cluster bootstrap complete."
@@ -121,14 +123,14 @@ update-tag: ## Update immutable image tag in deploy/kustomization.yaml and valid
 	@echo "==> Kustomize manifest render validated."
 
 deploy-gitops: ## Commit deploy/kustomization.yaml update and push main to trigger ArgoCD sync
-	@echo "==> [STAGE 6] Pushing GitOps state to main..."
+	@echo "==> [STAGE 6] Pushing GitOps state to $(GIT_REMOTE)/main..."
 	@if ! git diff --quiet deploy/kustomization.yaml; then \
 		git add deploy/kustomization.yaml; \
 		git commit -m "chore(gitops): update $(APP_NAME) image tag to $(IMAGE_TAG)"; \
 	else \
 		echo "deploy/kustomization.yaml already at tag $(IMAGE_TAG)."; \
 	fi
-	@git push -u origin main
+	@git push $(GIT_REMOTE) main
 	@echo "==> GitOps push complete. ArgoCD will reconcile deploy/."
 
 pipeline: test build scan load-image update-tag deploy-gitops ## Full fail-fast DevSecOps CI/CD pipeline
@@ -136,14 +138,14 @@ pipeline: test build scan load-image update-tag deploy-gitops ## Full fail-fast 
 
 verify: ## Verify ArgoCD sync/health, pod security context, and live /health endpoint
 	@echo "==> Checking ArgoCD Application status..."
-	@kubectl -n argocd get application $(APP_NAME) -o jsonpath='Sync={.status.sync.status} Health={.status.health.status} Revision={.status.sync.revision}{"\n"}'
+	@$(KUBECTL) -n argocd get application $(APP_NAME) -o jsonpath='Sync={.status.sync.status} Health={.status.health.status} Revision={.status.sync.revision}{"\n"}'
 	@echo "==> Checking Deployment rollout and Pods in $(APP_NAMESPACE)..."
-	@kubectl -n $(APP_NAMESPACE) rollout status deployment/$(APP_NAME) --timeout=120s
-	@kubectl -n $(APP_NAMESPACE) get pods -o wide
+	@$(KUBECTL) -n $(APP_NAMESPACE) rollout status deployment/$(APP_NAME) --timeout=120s
+	@$(KUBECTL) -n $(APP_NAMESPACE) get pods -o wide
 	@echo "==> Verifying non-root UID & /health endpoint from inside cluster..."
-	@POD=$$(kubectl -n $(APP_NAMESPACE) get pods -l app.kubernetes.io/name=$(APP_NAME) -o jsonpath='{.items[0].metadata.name}'); \
-	kubectl -n $(APP_NAMESPACE) exec $$POD -- id; \
-	kubectl -n $(APP_NAMESPACE) exec $$POD -- python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read().decode())"
+	@POD=$$($(KUBECTL) -n $(APP_NAMESPACE) get pods -l app.kubernetes.io/name=$(APP_NAME) -o jsonpath='{.items[0].metadata.name}'); \
+	$(KUBECTL) -n $(APP_NAMESPACE) exec $$POD -- id; \
+	$(KUBECTL) -n $(APP_NAMESPACE) exec $$POD -- python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read().decode())"
 
 clean: ## Remove local Python caches
 	@rm -rf .pytest_cache app/__pycache__ app/tests/__pycache__
