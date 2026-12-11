@@ -1,0 +1,24 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: devsecops-project
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: Scoped project for the Local DevSecOps & GitOps FastAPI workload
+  sourceRepos:
+    - http://git-server.git-server.svc.cluster.local/devsecops-pipeline.git
+  destinations:
+    - namespace: devsecops-app
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ""
+      kind: Service
+  orphanedResources:
+    warn: true
